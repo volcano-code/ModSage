@@ -1,0 +1,57 @@
+name: Steam catalog acceptance (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      sample_limit:
+        description: Maximum authenticated discoveries (12 HTTP attempts total, no model calls)
+        required: true
+        type: choice
+        default: '20'
+        options: ['1', '20', '50', '100']
+      sort:
+        description: Steam discovery order
+        required: true
+        type: choice
+        default: updated
+        options: [updated, newest, popular]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: steam-catalog-acceptance
+  cancel-in-progress: false
+
+jobs:
+  acceptance:
+    # Reviewed default-branch code only; PRs and arbitrary refs never receive the key.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: apps/api/requirements.lock
+      - name: Install locked application dependencies
+        run: |
+          python -m pip install --require-hashes -r apps/api/requirements.lock
+          python -m pip install --no-deps -e apps/api
+      - name: Verify authenticated sample in an isolated database
+        env:
+          MODSAGE_STEAM_API_KEY: ${{ secrets.MODSAGE_STEAM_API_KEY }}
+          SAMPLE_LIMIT: ${{ inputs.sample_limit }}
+          STEAM_SORT: ${{ inputs.sort }}
+        run: |
+          mkdir -p artifacts
+          python scripts/steam_acceptance.py --live --limit "$SAMPLE_LIMIT" --sort "$STEAM_SORT" > artifacts/steam-acceptance.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: steam-catalog-acceptance-${{ github.run_id }}
+          path: artifacts/steam-acceptance.json
+          retention-days: 14
+          if-no-files-found: warn

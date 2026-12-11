@@ -409,6 +409,73 @@ async def verify_embedding_roundtrip(database_url: str) -> None:
     )
 
 
+def verify_catalog_quality(database_url: str) -> None:
+    """Exercise the read-only inspection against PostgreSQL, using isolated fixtures."""
+    import json
+    from datetime import UTC, datetime, timedelta
+    from pathlib import Path
+
+    from modsage.catalog_quality_cli import inspect_catalog_quality
+    from modsage.ingestion import import_items
+    from modsage.models import MetricSnapshot, ModRelation, SourceSnapshot
+    from modsage.sources.steam import SteamItem
+
+    engine, factory = make_database(database_url)
+    init_database(engine)
+    ids = ["900000000301", "900000000302"]
+    now = datetime.now(UTC)
+    try:
+        with factory.begin() as session:
+            import_items(
+                session,
+                [
+                    SteamItem(
+                        id=identifier,
+                        title="CI SYNTHETIC catalog quality fixture",
+                        description="CI SYNTHETIC metadata only; never a production Mod.",
+                        author=None,
+                        source_url="https://steamcommunity.com/sharedfiles/filedetails/?id="
+                        + identifier,
+                        preview_url=None,
+                        tags=["mod", "units"],
+                        published_at=now - timedelta(days=2),
+                        updated_at=now - timedelta(days=1),
+                        fetched_at=now,
+                        subscribers=0,
+                        favorites=0,
+                        dependencies_known=True,
+                        raw={"fixture": True, "publishedfileid": identifier},
+                    )
+                    for identifier in ids
+                ],
+            )
+        with factory() as session:
+            before = list(session.execute(select(Mod.id, Mod.content_hash).order_by(Mod.id)))
+        report = inspect_catalog_quality(database_url)
+        assert report["status"] == "passed", report["issue_codes"]
+        assert report["catalog"]["total"] == 2
+        assert report["metrics"]["subscribers"]["known"] == 2
+        assert report["snapshots"]["records"] == 2
+        assert report["read_only"] and report["consistent_snapshot"]
+        assert report["network_requests"] == 0
+        with factory() as session:
+            after = list(session.execute(select(Mod.id, Mod.content_hash).order_by(Mod.id)))
+        assert before == after
+        path = Path("artifacts/catalog-quality-postgresql.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"validation_mode": "postgresql_fixture_only", **report}, indent=2),
+            encoding="utf-8",
+        )
+    finally:
+        with factory.begin() as session:
+            for model in (ModRelation, MetricSnapshot, SourceSnapshot):
+                session.execute(delete(model).where(model.mod_id.in_(ids)))
+            session.execute(delete(Mod).where(Mod.id.in_(ids)))
+        engine.dispose()
+    print("PostgreSQL catalog quality passed: read-only snapshot, coverage, zero-valued metrics")
+
+
 def main() -> None:
     database_url = os.environ.get("MODSAGE_DATABASE_URL", "")
     if not database_url.startswith("postgresql"):
@@ -417,6 +484,7 @@ def main() -> None:
     verify_provider_admission(database_url)
     asyncio.run(verify_recommendation_jobs(database_url))
     asyncio.run(verify_embedding_roundtrip(database_url))
+    verify_catalog_quality(database_url)
     with TestClient(app) as client:
         health = client.get("/api/v1/health")
         health.raise_for_status()

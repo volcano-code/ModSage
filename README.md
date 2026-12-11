@@ -13,6 +13,18 @@
 
 ## 当前版本：v0.6 本地部署、数据库迁移与恢复验收
 
+### v1.0 研发增量：云端数据验收与评测准入
+
+新增 `catalog-quality` 只读目录报告，以及在隔离内存库中运行的 Steam 认证采集验收。报告分别统计发现、有效详情、导入、遗漏与未知前置；手动云端工作流只上传来源指纹和质量摘要，不调用模型。新增检索评测 v2 数据准入工具，检查来源、数据划分泄漏、标签矛盾和独立审核元数据；尚未建立已独立复核的 v2 数据集，也没有新的真实模型效果结论。
+
+操作与边界见 [云端数据验收](docs/cloud-data-acceptance.md) 和 [检索评测 v2](docs/retrieval-evaluation-v2.md)。原有 v1 冻结评测与应用 API 保持兼容。
+
+```bash
+.venv/bin/python -m modsage.cli catalog-quality
+# 只有环境中配置 Steam key 且显式 --live 才发送有界请求：
+.venv/bin/python scripts/steam_acceptance.py --live --limit 20
+```
+
 v0.6 增加 Alembic 版本化数据库迁移、旧 v0.5 结构核对与无损接管、只读版本检查、SQLite 可验证备份/恢复，以及不依赖额外 Python 包的本机诊断工具。启动时核对数据库结构，未知版本或结构不一致会停止；恢复只允许写入新文件。新建 `.env` 与 Compose 默认关闭模型调用，首次本地验收无需 API Key。
 
 **第一次在自己的电脑运行，请按 [本地部署与验收](docs/local-deployment.md) 执行。** 提供 Ubuntu 原生和 Docker 两条路径、重启后的恢复命令、真实目录导入、备份与失败排查。

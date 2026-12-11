@@ -71,6 +71,7 @@ jobs:
             artifacts/retrieval-evaluation.json
             artifacts/provider-contract.json
             artifacts/sqlite-backup-restore.json
+            artifacts/catalog-quality-postgresql.json
 
   frontend:
     name: Frontend quality and production build
