@@ -151,6 +151,16 @@ def main():
     subs.add_parser(
         "db-status", help="Inspect database revision and structure without modifying it"
     )
+    quality = subs.add_parser(
+        "catalog-quality", help="Read catalog coverage and freshness without migration or network"
+    )
+    quality.add_argument("--stale-after-hours", type=int, default=168)
+    quality.add_argument("--minimum-records", type=int, default=1)
+    quality.add_argument(
+        "--strict",
+        action="store_true",
+        help="Return nonzero for quality warnings as well as errors",
+    )
     backup = subs.add_parser("backup-db", help="Verify a SQLite backup written only to a NEW path")
     backup.add_argument(
         "--output", required=True, help="New backup file; existing paths are refused"
@@ -203,6 +213,10 @@ def main():
     args = parser.parse_args()
     if args.command == "discover" and args.public and args.limit > 100:
         parser.error("Public discovery is bounded to at most 100 entries per operation.")
+    if args.command == "catalog-quality" and (
+        not 1 <= args.stale_after_hours <= 87600 or not 1 <= args.minimum_records <= 1000000
+    ):
+        parser.error("Use stale-after-hours 1..87600 and minimum-records 1..1000000.")
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("modsage.jobs").setLevel(logging.INFO)
     logging.getLogger("modsage.recommendation_jobs").setLevel(logging.INFO)
@@ -220,6 +234,14 @@ def main():
 
                 # Back up before migration: never run init_database against the source here.
                 result = backup_sqlite(settings.database_url, args.output)
+            elif args.command == "catalog-quality":
+                from modsage.catalog_quality_cli import inspect_catalog_quality
+
+                result = inspect_catalog_quality(
+                    settings.database_url,
+                    stale_after_hours=args.stale_after_hours,
+                    minimum_records=args.minimum_records,
+                )
             elif args.command == "db-status":
                 # Unlike make_database, this does not create SQLite parent directories.
                 engine = create_engine(settings.database_url)
@@ -236,6 +258,8 @@ def main():
                     result["migration_action"] = migration.get("action")
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.command == "db-status" and result.get("status") != "current":
+            return 1
+        if args.command == "catalog-quality" and args.strict and result.get("status") != "passed":
             return 1
         if result.get("errors") or result.get("status") in {
             "partial",
